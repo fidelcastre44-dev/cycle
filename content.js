@@ -1,9 +1,10 @@
 // Contenu éditorial — repères généraux, ne remplace pas un avis médical.
-const APP_VERSION = "1.1.1";
+const APP_VERSION = "1.1.2";
 
 const CHANGELOG = [
-  { version: "1.1.1", date: "2026-12-18", items: [
+  { version: "1.1.2", date: "2026-12-18", items: [
     "Les mises à jour de l'appli s'installent correctement.",
+    "Calendrier : les jours à venir des règles en cours sont affichés comme prévus (pointillés), et les doublons sont fusionnés.",
   ]},
   { version: "1.1.0", date: "2026-12-18", items: [
     "Partage : tu peux laisser ton copain suivre ton cycle sur son téléphone (Réglages › Partage), et arrêter quand tu veux.",

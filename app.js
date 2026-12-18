@@ -29,6 +29,7 @@ const defaults = () => ({
 // Mode partenaire : suivi en lecture seule du cycle partagé
 let partner = loadPartner();
 let state = partner ? partnerState() : load();
+if (!partner) state.periods = normalizePeriods(state.periods, state.settings.periodLen);
 
 function loadPartner() {
   try { const p = JSON.parse(localStorage.getItem(PARTNER_KEY)); return p && p.id && p.key ? p : null; }
@@ -54,6 +55,7 @@ function save() {
     try { localStorage.setItem(PARTNER_KEY, JSON.stringify(partner)); } catch {}
     return;
   }
+  state.periods = normalizePeriods(state.periods, state.settings.periodLen);
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch { toast("Impossible d'enregistrer sur ce téléphone"); }
   if (typeof schedulePushSync === "function") schedulePushSync();
@@ -61,6 +63,20 @@ function save() {
 }
 
 /* ---------- Calcul du cycle ---------- */
+// Fusionne les périodes qui se chevauchent ou se touchent (ex. un début noté deux fois)
+function normalizePeriods(periods, periodLen) {
+  const ps = periods.filter(p => p && p.start).map(p => ({ start: p.start, end: p.end || null })).sort((a, b) => a.start.localeCompare(b.start));
+  const out = [];
+  for (const p of ps) {
+    const prev = out[out.length - 1];
+    if (prev && p.start <= addDays(periodEnd(prev, periodLen), 1)) {
+      const ongoing = p.end === null && diffDays(p.start, todayISO()) <= 10;
+      if (ongoing) prev.end = null;
+      else { const e1 = periodEnd(prev, periodLen), e2 = periodEnd(p, periodLen); prev.end = e2 > e1 ? e2 : e1; }
+    } else out.push(p);
+  }
+  return out;
+}
 function sortedPeriods() {
   return [...state.periods].sort((a, b) => a.start.localeCompare(b.start));
 }
@@ -116,7 +132,9 @@ function infoFor(iso) {
   let base = null;
   for (const p of ps) if (p.start <= iso) base = p;
   if (!base) return null;
-  const actual = ps.some(p => iso >= p.start && iso <= periodEnd(p, pLen));
+  const covered = ps.some(p => iso >= p.start && iso <= periodEnd(p, pLen));
+  // Jours à venir d'une période en cours : estimés, pas encore réels
+  const actual = covered && iso <= todayISO();
   const last = ps[ps.length - 1];
   let start = base.start, predicted = false;
   if (base === last) {
@@ -129,7 +147,8 @@ function infoFor(iso) {
   let { phase, isPms } = phaseFor(day, len, pLen, pms);
   if (actual) { phase = "menstruelle"; isPms = false; }
   else if (phase === "menstruelle" && !predicted) phase = day <= pLen ? "folliculaire" : phase; // règles passées non saisies : pas de faux rouge
-  const isPredictedPeriod = predicted && day <= pLen;
+  if (covered && !actual) phase = "menstruelle";
+  const isPredictedPeriod = (predicted && day <= pLen) || (covered && !actual);
   return { day, len, phase, isPms, actual, predictedPeriod: isPredictedPeriod };
 }
 function todaySummary() {

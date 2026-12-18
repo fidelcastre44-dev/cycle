@@ -1,4 +1,4 @@
-const CACHE = "cycle-v1.1.1";
+const CACHE = "cycle-v1.1.2";
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "content.js", "manifest.json", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", e => {
