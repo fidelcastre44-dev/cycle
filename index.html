@@ -58,6 +58,14 @@
       <button class="btn primary" type="submit">Commencer</button>
     </form>
     <p class="fine">Les prévisions sont indicatives. Cette appli n'est pas un moyen de contraception et ne remplace pas un avis médical.</p>
+    <form id="join-form" class="join">
+      <p class="muted small">Elle t'a envoyé un lien pour suivre son cycle ? Colle-le ici.</p>
+      <input type="url" id="join-link" placeholder="Lien de partage" autocomplete="off" autocapitalize="off">
+      <div class="row">
+        <button class="btn" id="join-paste" type="button">Coller</button>
+        <button class="btn" type="submit">Suivre son cycle</button>
+      </div>
+    </form>
     <p id="install-hint" class="install-hint" hidden>Pour l'installer : bouton Partager de Safari, puis « Sur l'écran d'accueil ».</p>
   </div>
 </section>
@@ -84,13 +92,14 @@
 
     <h2 class="phase-name serif" id="phase-name"></h2>
     <p class="countdown" id="countdown"></p>
+    <p class="partner-sync partner-only" id="partner-sync"></p>
 
     <div id="spm-banner" class="spm-banner" hidden>
       <strong>Fenêtre SPM</strong>
       <span id="spm-text"></span>
     </div>
 
-    <button class="btn primary big" id="period-btn" type="button"></button>
+    <button class="btn primary big owner-only" id="period-btn" type="button"></button>
 
     <div class="today-tips">
       <h3 class="serif">Pour aujourd'hui</h3>
@@ -98,6 +107,7 @@
       <button class="link" type="button" data-go="advice">Voir tous les conseils</button>
     </div>
 
+    <p id="partner-install" class="install-hint partner-only" hidden>Pour l'avoir sur l'écran d'accueil : copie le lien (Réglages › Copier le lien), puis Partager › Sur l'écran d'accueil. Ouvre l'appli installée et colle le lien.</p>
     <p id="backup-nudge" class="nudge" hidden>Pense à sauvegarder tes données dans les réglages.</p>
   </section>
 
@@ -122,7 +132,7 @@
       <li><i class="sw luteale"></i>Lutéale</li>
       <li><i class="sw spm"></i>SPM</li>
     </ul>
-    <p class="fine">Touche un jour passé pour ajouter ou retirer un jour de règles.</p>
+    <p class="fine owner-only">Touche un jour passé pour ajouter ou retirer un jour de règles.</p>
   </section>
 
   <!-- Conseils -->
@@ -165,7 +175,7 @@
       <button class="link back" type="button" data-go="today">Retour</button>
     </header>
     <h1 class="serif page-title">Réglages</h1>
-    <div class="fields">
+    <div class="fields owner-only">
       <label class="field">
         <span>Durée habituelle du cycle</span>
         <div class="stepper" data-min="21" data-max="40" data-key="cycleLen">
@@ -204,17 +214,37 @@
       <button class="btn" id="push-test" type="button" hidden>Tester</button>
     </div>
 
+    <div class="owner-only">
+      <h3 class="serif">Partage</h3>
+      <p class="muted small" id="share-status"></p>
+      <div class="row">
+        <button class="btn primary" id="share-btn" type="button">Partager mon cycle</button>
+        <button class="btn" id="share-stop" type="button" hidden>Arrêter le partage</button>
+      </div>
+    </div>
+
+    <div class="partner-only">
+      <h3 class="serif">Suivi partagé</h3>
+      <p class="muted small" id="partner-status"></p>
+      <div class="row">
+        <button class="btn" id="partner-copy" type="button">Copier le lien</button>
+        <button class="btn" id="partner-leave" type="button">Arrêter de suivre</button>
+      </div>
+    </div>
+
+    <div class="owner-only">
     <h3 class="serif">Sauvegarde</h3>
     <p class="muted small">Supprimer l'icône de l'appli efface ses données. Exporte une copie de temps en temps.</p>
     <div class="row">
       <button class="btn" id="export-btn" type="button">Exporter</button>
       <label class="btn">Importer<input type="file" id="import-input" accept="application/json,.json" hidden></label>
     </div>
+    </div>
 
     <h3 class="serif">Nouveautés</h3>
     <div id="changelog"></div>
 
-    <button class="btn danger" id="reset-btn" type="button">Tout effacer</button>
+    <button class="btn danger owner-only" id="reset-btn" type="button">Tout effacer</button>
     <p class="fine" id="version"></p>
   </section>
 

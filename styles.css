@@ -243,3 +243,13 @@ details[open] .chev { transform: rotate(90deg); }
   background: var(--ink); color: var(--bg); padding: 8px 8px 8px 16px; border-radius: 16px; font-size: 15px;
 }
 .update button { border: 0; border-radius: 12px; background: var(--bg); color: var(--ink); font-weight: 600; min-height: 40px; padding: 0 14px; }
+
+/* Mode partenaire */
+body.partner .owner-only { display: none !important; }
+body:not(.partner) .partner-only { display: none !important; }
+.partner-sync { text-align: center; font-size: 13px; color: var(--muted); margin: 2px 0 0; }
+.join { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.join p { margin: 0; }
+.join input { width: 100%; min-height: 48px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface); -webkit-appearance: none; appearance: none; font-size: 16px; }
+.join .row .btn { flex: 1; }
+body.partner .today-tips { margin-top: 28px; }

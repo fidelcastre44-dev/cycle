@@ -17,6 +17,7 @@ Web app de suivi du cycle menstruel, pensée pour iPhone et installée depuis Sa
 - Bouton **Retours** pour noter idées, contenus manquants et bugs
 - Notifications le matin : début de la fenêtre SPM et veille des règles prévues
 - Export et import des données en JSON
+- Partage avec le copain (v1.1) : depuis Réglages › Partage, elle envoie un lien. Lui l'ouvre et suit le cycle en lecture seule (phase, règles prévues, conseils pour l'entourage, rappels). Les données partagées sont chiffrées sur son téléphone ; la clé n'existe que dans le lien. Elle peut arrêter à tout moment.
 
 Les données du cycle restent dans le téléphone. Seuls les rappels de notification (date et texte) sont envoyés au serveur.
 

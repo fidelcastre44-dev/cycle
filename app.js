@@ -5,6 +5,7 @@
 const FEEDBACK_ENDPOINT = "";
 
 const STORE_KEY = "cycle.v1";
+const PARTNER_KEY = "cycle.partner";
 const DAY = 86400000;
 
 /* ---------- Dates (en jours locaux, format AAAA-MM-JJ) ---------- */
@@ -23,8 +24,20 @@ const defaults = () => ({
   periods: [],
   feedback: [],
   lastExport: null,
+  share: null, // { id, token, key } quand elle partage son cycle
 });
-let state = load();
+// Mode partenaire : suivi en lecture seule du cycle partagé
+let partner = loadPartner();
+let state = partner ? partnerState() : load();
+
+function loadPartner() {
+  try { const p = JSON.parse(localStorage.getItem(PARTNER_KEY)); return p && p.id && p.key ? p : null; }
+  catch { return null; }
+}
+function partnerState() {
+  const d = defaults(), data = partner.data || {};
+  return { ...d, periods: data.periods || [], settings: { ...d.settings, ...(data.settings || {}), showEntourage: true }, feedback: partner.feedback || [] };
+}
 
 function load() {
   try {
@@ -36,9 +49,15 @@ function load() {
   } catch { return defaults(); }
 }
 function save() {
+  if (partner) {
+    partner.feedback = state.feedback;
+    try { localStorage.setItem(PARTNER_KEY, JSON.stringify(partner)); } catch {}
+    return;
+  }
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch { toast("Impossible d'enregistrer sur ce téléphone"); }
   if (typeof schedulePushSync === "function") schedulePushSync();
+  if (typeof scheduleShareSync === "function") scheduleShareSync();
 }
 
 /* ---------- Calcul du cycle ---------- */
@@ -70,8 +89,10 @@ function periodEnd(p, periodLen) {
 function ongoingPeriod() {
   const ps = sortedPeriods();
   const last = ps[ps.length - 1];
-  if (!last || last.end) return null;
-  const d = diffDays(last.start, todayISO());
+  if (!last) return null;
+  const t = todayISO();
+  if (last.end) return last.start <= t && last.end >= t ? last : null; // jour du jour coché au calendrier
+  const d = diffDays(last.start, t);
   return d >= 0 && d <= 10 ? last : null;
 }
 // Phase d'un jour donné dans un cycle de longueur L
@@ -175,26 +196,36 @@ function renderToday() {
   $("#phase-name").textContent = sum.isPms ? "Phase lutéale, fenêtre SPM" : P.long;
 
   let cd;
+  const R = partner ? "Ses règles" : "Règles";
   if (sum.ongoing) {
     const d = diffDays(sum.ongoing.start, todayISO()) + 1;
-    cd = `Jour ${d} des règles`;
+    cd = partner ? `Jour ${d} de ses règles` : `Jour ${d} des règles`;
   } else if (sum.until > 0) {
-    if (sum.range) cd = `Règles prévues entre le ${fmtShort(sum.range[0])} et le ${fmtShort(sum.range[1])}`;
-    else cd = sum.until === 1 ? "Règles prévues demain" : `Règles prévues dans ${sum.until} jours`;
-  } else if (sum.until === 0) cd = "Règles prévues aujourd'hui";
-  else {
+    if (sum.range) cd = `${R} prévues entre le ${fmtShort(sum.range[0])} et le ${fmtShort(sum.range[1])}`;
+    else cd = sum.until === 1 ? `${R} prévues demain` : `${R} prévues dans ${sum.until} jours`;
+  } else if (sum.until === 0) cd = `${R} prévues aujourd'hui`;
+  else if (partner) {
+    const late = -sum.until;
+    cd = `${R} étaient prévues il y a ${late} jour${late > 1 ? "s" : ""}, pas encore notées`;
+  } else {
     const late = -sum.until;
     cd = late === 1 ? "Règles en retard d'1 jour" : `Règles en retard de ${late} jours`;
     if (late > 7) cd += ". Si ça t'inquiète, un test ou un avis médical peut rassurer.";
   }
   $("#countdown").textContent = cd;
+  if (partner) {
+    $("#partner-sync").textContent = partner.updated
+      ? `Mis à jour ${fmtSince(partner.updated)}`
+      : "";
+  }
 
   const banner = $("#spm-banner");
   if (sum.isPms && !sum.ongoing) {
     banner.hidden = false;
-    $("#spm-text").textContent = sum.until > 0
-      ? `Les règles arrivent dans ${sum.until} jour${sum.until > 1 ? "s" : ""}. Douceur, eau, mouvement, sommeil.`
-      : "Les règles peuvent arriver d'un jour à l'autre. Prends soin de toi.";
+    const j = `${sum.until} jour${sum.until > 1 ? "s" : ""}`;
+    $("#spm-text").textContent = partner
+      ? (sum.until > 0 ? `Ses règles arrivent dans ${j}. Plus de patience, de douceur et de petites attentions.` : "Ses règles peuvent arriver d'un jour à l'autre. Sois aux petits soins.")
+      : (sum.until > 0 ? `Les règles arrivent dans ${j}. Douceur, eau, mouvement, sommeil.` : "Les règles peuvent arriver d'un jour à l'autre. Prends soin de toi.");
   } else banner.hidden = true;
 
   const btn = $("#period-btn");
@@ -204,9 +235,13 @@ function renderToday() {
   const color = sum.isPms && !sum.ongoing ? "var(--spm)" : P.color;
   const ul = $("#today-tips");
   ul.style.setProperty("--phase", color);
-  ul.innerHTML = tips.slice(0, 3).map(([t, d]) => `<li><b>${t}</b><span>${d}</span></li>`).join("");
+  const shown = partner
+    ? [["Pour toi", sum.isPms && !sum.ongoing ? SPM.entourage : P.entourage], ...tips.slice(0, 2).map(([t, d]) => [`Pour elle : ${t.toLowerCase()}`, d])]
+    : tips.slice(0, 3);
+  ul.innerHTML = shown.map(([t, d]) => `<li><b>${t}</b><span>${d}</span></li>`).join("");
 
-  const needsBackup = state.periods.length >= 2 && (!state.lastExport || diffDays(state.lastExport, todayISO()) > 30);
+  $("#partner-install").hidden = !partner || isStandalone();
+  const needsBackup = !partner && state.periods.length >= 2 && (!state.lastExport || diffDays(state.lastExport, todayISO()) > 30);
   $("#backup-nudge").hidden = !needsBackup;
 }
 
@@ -233,6 +268,7 @@ function renderCalendar() {
     }
     if (iso === t) b.classList.add("today");
     if (iso > t) { b.classList.add("future"); b.disabled = true; }
+    if (partner) b.disabled = true;
     let label = fmtLong(iso);
     if (info?.actual) label += ", règles";
     else if (info?.predictedPeriod) label += ", règles prévues";
@@ -244,19 +280,28 @@ function renderCalendar() {
 function toggleDay(iso) {
   const { periodLen } = cycleStats();
   const ps = state.periods;
+  // Fige la fin des règles en cours : l'édition au calendrier porte sur des jours précis
+  const fix = p => { if (!p.end) p.end = periodEnd(p, periodLen); return p; };
   const hit = ps.find(p => iso >= p.start && iso <= periodEnd(p, periodLen));
   if (hit) {
-    const end = periodEnd(hit, periodLen);
-    if (hit.start === end) ps.splice(ps.indexOf(hit), 1);
+    fix(hit);
+    if (hit.start === hit.end) ps.splice(ps.indexOf(hit), 1);
     else if (iso === hit.start) hit.start = addDays(iso, 1);
-    else hit.end = addDays(iso, -1);
+    else if (iso === hit.end) hit.end = addDays(iso, -1);
+    else {
+      const n = diffDays(iso, hit.end) + 1;
+      hit.end = addDays(iso, -1);
+      toast(n > 1 ? `${n} jours retirés` : "Jour retiré");
+      save(); renderAll(); return;
+    }
     toast("Jour retiré");
   } else {
     const after = ps.find(p => addDays(periodEnd(p, periodLen), 1) === iso);
     const before = ps.find(p => addDays(p.start, -1) === iso);
-    if (after) after.end = iso;
-    else if (before) before.start = iso;
-    else ps.push({ start: iso, end: iso === todayISO() ? null : iso });
+    if (after && before) { fix(after); after.end = periodEnd(before, periodLen); ps.splice(ps.indexOf(before), 1); }
+    else if (after) { fix(after); after.end = iso; }
+    else if (before) { fix(before); before.start = iso; }
+    else ps.push({ start: iso, end: iso });
     toast("Jour de règles ajouté");
   }
   save(); renderAll();
@@ -328,8 +373,11 @@ function renderSettings() {
   document.querySelectorAll('#pms-seg input').forEach(i => { i.checked = Number(i.value) === state.settings.pmsDays; });
   $("#entourage-toggle").checked = state.settings.showEntourage;
   $("#changelog").innerHTML = CHANGELOG.map(c => `<div class="changelog-item"><b>Version ${c.version}</b> <span class="muted">${fmtShort(c.date)}</span><ul>${c.items.map(i => `<li>${i}</li>`).join("")}</ul></div>`).join("");
-  $("#version").textContent = `Version ${APP_VERSION}. Données stockées sur ce téléphone ; seuls les rappels de notification sont envoyés au serveur.`;
+  $("#version").textContent = partner
+    ? `Version ${APP_VERSION}. Suivi en lecture seule d'un cycle partagé.`
+    : `Version ${APP_VERSION}. Données stockées sur ce téléphone ; seuls les rappels de notification et, si tu partages, une copie chiffrée sont envoyés au serveur.`;
   renderPush();
+  renderShare();
 }
 
 /* ---------- Navigation ---------- */
@@ -342,7 +390,8 @@ function go(view) {
   renderAll();
 }
 function renderAll() {
-  const onboarded = state.periods.length > 0;
+  document.body.classList.toggle("partner", !!partner);
+  const onboarded = partner ? true : state.periods.length > 0;
   $("#onboarding").hidden = onboarded;
   $("#app").hidden = !onboarded;
   if (!onboarded) return;
@@ -485,18 +534,23 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("#reset-btn").addEventListener("click", () => {
     if (!confirm("Effacer toutes les données de l'appli ? Pense à exporter avant.")) return;
+    if (state.share) stopShare(true);
     state = defaults(); save(); current = "today"; renderAll();
   });
 
+  bindShareEvents();
   $("#push-btn").addEventListener("click", togglePush);
   $("#push-test").addEventListener("click", testPush);
 
   // Rafraîchir au retour dans l'appli (changement de jour)
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) renderAll(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { renderAll(); if (partner) refreshPartner(); } });
 
   renderAll();
   registerSW();
   syncPush();
+  handleShareLink();
+  if (partner) refreshPartner();
+  else if (state.share) shareSync();
 });
 
 /* ---------- Notifications push (serveur Cloudflare) ---------- */
@@ -530,6 +584,9 @@ function buildSchedule() {
   }
   return out;
 }
+function subscribeBody(sub) {
+  return partner ? { subscription: sub.toJSON(), share: partner.id } : { subscription: sub.toJSON(), schedule: buildSchedule() };
+}
 async function currentSubscription() {
   if (!pushSupported()) return null;
   const reg = await navigator.serviceWorker.ready;
@@ -544,12 +601,14 @@ async function syncPush() {
   try {
     const sub = await currentSubscription(); const srv = await getPushServer();
     if (!sub || !srv) return;
-    await fetch(`${srv}/subscribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON(), schedule: buildSchedule() }) });
+    await fetch(`${srv}/subscribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscribeBody(sub)) });
   } catch {}
 }
 async function renderPush() {
   const btn = $("#push-btn"), test = $("#push-test"), status = $("#push-status");
-  const base = "Un rappel le matin au début de la fenêtre SPM et la veille des règles prévues.";
+  const base = partner
+    ? "Un rappel le matin quand sa fenêtre SPM commence et la veille de ses règles prévues."
+    : "Un rappel le matin au début de la fenêtre SPM et la veille des règles prévues.";
   if (!isStandalone()) { status.textContent = base + " Installe d'abord l'appli sur l'écran d'accueil pour les activer."; btn.hidden = true; test.hidden = true; return; }
   if (!pushSupported()) { status.textContent = "Ce téléphone ne permet pas les notifications web. Il faut iOS 16.4 ou plus récent."; btn.hidden = true; test.hidden = true; return; }
   const srv = await getPushServer();
@@ -578,7 +637,7 @@ async function togglePush() {
       if (perm !== "granted") { toast("Notifications non autorisées"); return renderPush(); }
       const { publicKey } = await (await fetch(`${srv}/vapid`)).json();
       sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(publicKey) });
-      const r = await fetch(`${srv}/subscribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON(), schedule: buildSchedule() }) });
+      const r = await fetch(`${srv}/subscribe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscribeBody(sub)) });
       toast(r.ok ? "Notifications activées" : "Le serveur ne répond pas, réessaie plus tard");
     }
   } catch { toast("Activation impossible, réessaie"); }
@@ -592,6 +651,169 @@ async function testPush() {
     const j = await r.json();
     toast(j.result === "ok" ? "Notification envoyée" : "Échec de l'envoi");
   } catch { toast("Le serveur ne répond pas"); }
+}
+
+/* ---------- Partage avec le partenaire ---------- */
+// Chiffrement de bout en bout : la clé n'existe que dans le lien de partage (après le #),
+// le serveur ne stocke qu'une copie illisible.
+const b64u = {
+  enc: buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+  dec: s => urlB64ToBytes(s),
+};
+const randomB64 = n => b64u.enc(crypto.getRandomValues(new Uint8Array(n)));
+const aesKey = k => crypto.subtle.importKey("raw", b64u.dec(k), "AES-GCM", false, ["encrypt", "decrypt"]);
+async function encryptJSON(keyB64, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const c = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(keyB64), new TextEncoder().encode(JSON.stringify(obj)));
+  return { cipher: b64u.enc(c), iv: b64u.enc(iv) };
+}
+async function decryptJSON(keyB64, cipher, iv) {
+  const p = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64u.dec(iv) }, await aesKey(keyB64), b64u.dec(cipher));
+  return JSON.parse(new TextDecoder().decode(p));
+}
+async function api(path, body) {
+  const srv = await getPushServer();
+  if (!srv) throw new Error("offline");
+  const r = await fetch(`${srv}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, ok: r.ok, ...j };
+}
+const shareLink = sh => `${location.origin}${location.pathname}#partage=${sh.id}.${sh.key}`;
+function parseShareLink(text) {
+  const m = String(text || "").match(/partage=([A-Za-z0-9_-]{16,64})\.([A-Za-z0-9_-]{40,50})/);
+  return m ? { id: m[1], key: m[2] } : null;
+}
+function fmtSince(ts) {
+  const min = Math.round((Date.now() - ts) / 60000);
+  if (min < 2) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  const d = new Date(ts);
+  const iso = toISO(d);
+  const hm = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  if (iso === todayISO()) return `aujourd'hui à ${hm}`;
+  if (iso === addDays(todayISO(), -1)) return `hier à ${hm}`;
+  return `le ${fmtShort(iso)}`;
+}
+
+// --- Côté elle : envoyer une copie chiffrée à chaque changement
+function buildPartnerSchedule() {
+  const sum = todaySummary(); if (!sum) return [];
+  const last = sortedPeriods().at(-1);
+  const t = todayISO(), pms = state.settings.pmsDays, out = [];
+  for (let k = 1; k <= 3; k++) {
+    const next = addDays(last.start, k * sum.L);
+    const spmStart = addDays(next, -pms), eve = addDays(next, -1);
+    if (spmStart > t) out.push({ at: spmStart, title: "Sa fenêtre SPM commence", body: "Un peu plus de patience et de douceur ces prochains jours." });
+    if (eve > t) out.push({ at: eve, title: "Ses règles sont prévues demain", body: "Bouillotte, plaid et petites attentions bienvenues." });
+  }
+  return out;
+}
+let shareTimer;
+function scheduleShareSync() {
+  if (!state.share) return;
+  clearTimeout(shareTimer);
+  shareTimer = setTimeout(shareSync, 800);
+}
+async function shareSync() {
+  const sh = state.share; if (!sh) return false;
+  try {
+    const { cycleLen, periodLen, pmsDays } = state.settings;
+    const enc = await encryptJSON(sh.key, { v: 1, periods: state.periods, settings: { cycleLen, periodLen, pmsDays } });
+    const r = await api("/share/put", { id: sh.id, token: sh.token, ...enc, schedule: buildPartnerSchedule() });
+    return r.ok;
+  } catch { return false; }
+}
+async function startShare() {
+  if (!(await getPushServer())) return toast("Le serveur ne répond pas, réessaie plus tard");
+  state.share = { id: randomB64(16), token: randomB64(24), key: randomB64(32) };
+  if (!(await shareSync())) { state.share = null; return toast("Partage impossible, vérifie ta connexion"); }
+  save(); renderShare();
+  sendShareLink();
+}
+async function sendShareLink() {
+  if (!state.share) return;
+  const link = shareLink(state.share);
+  await shareText("Suivre mon cycle", `Tu peux suivre mon cycle avec ce lien : ouvre-le dans Safari, installe l'appli sur l'écran d'accueil, puis colle le lien dans l'appli.\n${link}`);
+}
+async function stopShare(silent) {
+  const sh = state.share; if (!sh) return;
+  if (!silent && !confirm("Arrêter le partage ? Il ne pourra plus voir ton cycle ni recevoir les rappels.")) return;
+  try { await api("/share/delete", { id: sh.id, token: sh.token }); } catch {}
+  state.share = null; save(); renderShare();
+  if (!silent) toast("Partage arrêté");
+}
+
+// --- Côté partenaire : rejoindre et rafraîchir
+async function joinShare(creds) {
+  try {
+    const r = await api("/share/get", { id: creds.id });
+    if (!r.ok) { toast(r.status === 404 ? "Ce partage n'existe plus" : "Le serveur ne répond pas"); return false; }
+    const data = await decryptJSON(creds.key, r.cipher, r.iv);
+    partner = { id: creds.id, key: creds.key, data, updated: r.updated, feedback: [] };
+    state = partnerState(); save();
+    current = "today"; go("today");
+    toast("Tu suis maintenant son cycle");
+    return true;
+  } catch { toast("Ce lien de partage ne fonctionne pas"); return false; }
+}
+async function refreshPartner() {
+  if (!partner) return;
+  try {
+    const r = await api("/share/get", { id: partner.id });
+    if (r.status === 404) { partner.stopped = true; save(); renderAll(); return; }
+    if (!r.ok) return;
+    partner.data = await decryptJSON(partner.key, r.cipher, r.iv);
+    partner.updated = r.updated; partner.stopped = false;
+    state = partnerState(); save(); renderAll();
+  } catch {}
+}
+function leavePartner() {
+  if (!confirm("Arrêter de suivre ce cycle sur ce téléphone ?")) return;
+  currentSubscription().then(sub => sub && api("/unsubscribe", { endpoint: sub.endpoint }).then(() => sub.unsubscribe())).catch(() => {});
+  localStorage.removeItem(PARTNER_KEY);
+  partner = null; state = load(); current = "today"; renderAll();
+}
+async function handleShareLink() {
+  const creds = parseShareLink(location.hash);
+  if (!creds) return;
+  history.replaceState(null, "", location.pathname);
+  if (state.share && state.share.id === creds.id) return toast("C'est ton propre lien de partage");
+  if (partner && partner.id === creds.id) return;
+  if (!partner && state.periods.length && !confirm("Suivre ce cycle partagé ? Tes propres données restent sur ce téléphone mais ne seront plus affichées.")) return;
+  await joinShare(creds);
+}
+
+function renderShare() {
+  if (partner) {
+    const st = $("#partner-status");
+    st.textContent = partner.stopped
+      ? "Le partage a été arrêté de son côté : les données affichées ne sont plus mises à jour."
+      : `Tu suis son cycle en lecture seule. ${partner.updated ? "Dernière mise à jour " + fmtSince(partner.updated) + "." : ""}`;
+    return;
+  }
+  const on = !!state.share;
+  $("#share-status").textContent = on
+    ? "Partage actif. Il voit la phase du jour, la date prévue de tes règles et les conseils pour l'entourage, et reçoit les rappels. Il ne voit pas tes retours."
+    : "Ton copain peut suivre ton cycle sur son téléphone : phase du jour, date prévue des règles, conseils pour l'entourage et rappels SPM. Il ne voit pas tes retours. Tu peux arrêter quand tu veux.";
+  $("#share-btn").textContent = on ? "Envoyer le lien" : "Partager mon cycle";
+  $("#share-stop").hidden = !on;
+}
+function bindShareEvents() {
+  $("#share-btn").addEventListener("click", () => state.share ? sendShareLink() : startShare());
+  $("#share-stop").addEventListener("click", () => stopShare(false));
+  $("#partner-leave").addEventListener("click", leavePartner);
+  $("#partner-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(shareLink(partner)); toast("Lien copié"); } catch { toast("Copie impossible"); }
+  });
+  $("#join-paste").addEventListener("click", async () => {
+    try { $("#join-link").value = await navigator.clipboard.readText(); } catch { toast("Colle le lien à la main"); }
+  });
+  $("#join-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const creds = parseShareLink($("#join-link").value);
+    if (!creds) return toast("Ce n'est pas un lien de partage");
+    joinShare(creds);
+  });
 }
 
 /* ---------- Service worker et mises à jour ---------- */

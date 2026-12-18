@@ -1,7 +1,11 @@
 // Contenu éditorial — repères généraux, ne remplace pas un avis médical.
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.1.0";
 
 const CHANGELOG = [
+  { version: "1.1.0", date: "2026-12-18", items: [
+    "Partage : tu peux laisser ton copain suivre ton cycle sur son téléphone (Réglages › Partage), et arrêter quand tu veux.",
+    "Les données partagées sont chiffrées : seul le lien permet de les lire.",
+  ]},
   { version: "1.0.0", date: "2026-10-25", items: [
     "Première version : phase du jour, calendrier, conseils par phase, alerte SPM.",
     "Bouton Retours pour proposer des idées et signaler des bugs.",

@@ -47,6 +47,39 @@ async function deliver(env, key, record, msg) {
   return res.ok ? "ok" : `error ${res.status}`;
 }
 
+// ---------- Partage avec le partenaire ----------
+// Le serveur ne garde que des données chiffrées par le téléphone (clé uniquement dans le lien),
+// plus les rappels destinés au partenaire.
+const validId = id => typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
+async function sha(s) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function sharePut(env, b) {
+  if (!validId(b.id) || typeof b.token !== "string" || b.token.length < 20) return json({ error: "id" }, 400);
+  if (typeof b.cipher !== "string" || b.cipher.length > 60000 || typeof b.iv !== "string") return json({ error: "data" }, 400);
+  const key = "share:" + b.id;
+  const prev = await env.SUBS.get(key, "json");
+  const tokenHash = await sha(b.token);
+  if (prev && prev.tokenHash !== tokenHash) return json({ error: "forbidden" }, 403);
+  await env.SUBS.put(key, JSON.stringify({ tokenHash, cipher: b.cipher, iv: b.iv, schedule: cleanSchedule(b.schedule), updated: Date.now() }));
+  return json({ ok: true });
+}
+async function shareGet(env, b) {
+  if (!validId(b.id)) return json({ error: "id" }, 400);
+  const rec = await env.SUBS.get("share:" + b.id, "json");
+  if (!rec) return json({ error: "gone" }, 404);
+  return json({ cipher: rec.cipher, iv: rec.iv, updated: rec.updated });
+}
+async function shareDelete(env, b) {
+  if (!validId(b.id)) return json({ error: "id" }, 400);
+  const key = "share:" + b.id;
+  const rec = await env.SUBS.get(key, "json");
+  if (rec && rec.tokenHash !== await sha(String(b.token))) return json({ error: "forbidden" }, 403);
+  await env.SUBS.delete(key);
+  return json({ ok: true });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
@@ -60,9 +93,17 @@ export default {
     if (url.pathname === "/subscribe") {
       if (!validSub(body.subscription)) return json({ error: "subscription" }, 400);
       const key = await keyFor(body.subscription.endpoint);
+      if (body.share !== undefined) {
+        if (!validId(body.share) || !(await env.SUBS.get("share:" + body.share))) return json({ error: "share" }, 404);
+        await env.SUBS.put(key, JSON.stringify({ subscription: body.subscription, share: body.share, schedule: [], updated: Date.now() }));
+        return json({ ok: true });
+      }
       await env.SUBS.put(key, JSON.stringify({ subscription: body.subscription, schedule: cleanSchedule(body.schedule), updated: Date.now() }));
       return json({ ok: true });
     }
+    if (url.pathname === "/share/put") return sharePut(env, body);
+    if (url.pathname === "/share/get") return shareGet(env, body);
+    if (url.pathname === "/share/delete") return shareDelete(env, body);
     if (url.pathname === "/unsubscribe") {
       if (typeof body.endpoint !== "string") return json({ error: "endpoint" }, 400);
       await env.SUBS.delete(await keyFor(body.endpoint));
@@ -87,6 +128,15 @@ export default {
       for (const { name } of page.keys) {
         const record = await env.SUBS.get(name, "json");
         if (!record) continue;
+        if (record.share) {
+          // Partenaire : rappels tirés du partage ; partage arrêté = abonnement supprimé
+          const share = await env.SUBS.get("share:" + record.share, "json");
+          if (!share) { await env.SUBS.delete(name); continue; }
+          for (const msg of share.schedule.filter(x => x.at === today)) {
+            if (await deliver(env, name, record, { title: msg.title, body: msg.body }) === "gone") break;
+          }
+          continue;
+        }
         const due = record.schedule.filter(x => x.at === today);
         let status = "ok";
         for (const msg of due) {
